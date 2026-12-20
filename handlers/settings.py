@@ -12,14 +12,19 @@ CYCLES = {
     "delay": [0, 15, 30, 45, 60, 120, 300],
     "per_row": [1, 2, 3, 4],
     "btn_color": ["", "blue", "green", "red"],
+    "thumb_style": ["wide", "banner", "poster"],
+    "sticker_where": ["both", "channel", "main"],
     "del_timer": [300, 600, 1800, 3600],
 }
-BOOLS = {"auto_post", "main_post", "show_size", "protect", "auto_delete", "notify"}
+BOOLS = {"auto_post", "main_post", "show_size", "protect", "auto_delete", "notify", "sequence", "batch", "same_thumb", "sticker_on"}
 TEXTS = {  # key -> (label, hint)
     "community": ("Community name", "shown in every caption as bold text, e.g. OFFICIAL_SWORDSMITH"),
     "community_link": ("Community link", "makes the community name a link. send 'none' to remove it."),
     "main_btn": ("Main-post button text", "text of the button under the main-channel post, e.g. 📥 Download Now"),
 }
+
+
+STYLE_LABEL = {"wide": "16:9", "banner": "Banner", "poster": "Poster"}
 
 
 def _color(v: str) -> str:
@@ -37,13 +42,20 @@ async def settings_screen():
     markup = ui.kb(
         [ui.btn("⚡ Auto Post: " + ui.onoff(s["auto_post"]), "sg:auto_post", raw=False),
          ui.btn("📰 Main Post: " + ui.onoff(s["main_post"]), "sg:main_post", raw=False)],
+        [ui.btn("🔢 Sequence: " + ui.onoff(s["sequence"]), "sg:sequence", raw=False),
+         ui.btn("📚 Batch: " + ui.onoff(s["batch"]), "sg:batch", raw=False)],
         [ui.btn(f"⏱ Delay: {s['delay']}s", "sg:delay", raw=False), ui.btn(f"🔢 Buttons/Row: {s['per_row']}", "sg:per_row", raw=False)],
         [ui.btn("📦 File Size: " + ui.onoff(s["show_size"]), "sg:show_size", raw=False),
          ui.btn("🎨 Button Color: " + _color(s["btn_color"]), "sg:btn_color", raw=False)],
+        [ui.btn("🖼 AniList Art: " + STYLE_LABEL[s["thumb_style"]], "sg:thumb_style", raw=False),
+         ui.btn("🔁 Same Thumb: " + ui.onoff(s["same_thumb"]), "sg:same_thumb", raw=False)],
         [ui.btn("🖼 Default Thumb", "th:g:p", raw=False), ui.btn("🎬 Default Main Thumb", "th:g:m", raw=False)],
         [ui.btn("📝 Default Caption", "cp:g:p", raw=False), ui.btn("📰 Default Main Caption", "cp:g:m", raw=False)],
         [ui.btn("🏘 Community", "gt:community", raw=False), ui.btn("🔗 Community Link", "gt:community_link", raw=False)],
         [ui.btn("🔘 Main Button Text", "gt:main_btn", raw=False)],
+        [ui.btn("🎴 Sticker: " + ui.onoff(s["sticker_on"]), "sg:sticker_on", raw=False),
+         ui.btn("📍 Sticker In: " + s["sticker_where"].title(), "sg:sticker_where", raw=False)],
+        [ui.btn("🎴 Set Sticker", "sk", raw=False, color=ui.BLUE)],
         [ui.btn("🛡 Protect Files: " + ui.onoff(s["protect"]), "sg:protect", raw=False),
          ui.btn("🗑 Auto Delete: " + ui.onoff(s["auto_delete"]), "sg:auto_delete", raw=False)],
         [ui.btn(f"⏳ Delete After: {autodelete.fmt(s['del_timer'])}", "sg:del_timer", raw=False),
@@ -88,7 +100,7 @@ async def cb_text(client, cq, args):
     state.set_(cq.from_user.id, "gtext", key=key)
     await ui.edit(cq.message, ui.bq(f"<b>{esc(label)}</b>\n" + ui.sc("current: ") + (esc(s[key]) or ui.sc("not set")) + "\n\n" +
                                     ui.sc(hint) + "\n\n" + ui.sc("send the new value:")),
-                  ui.kb([ui.btn("✖️ Cancel", "st", raw=False, color=ui.RED)]))
+                  ui.kb([ui.btn("⬅ Back", "st", raw=False, color=ui.RED)]))
 
 
 @inp("gtext")
@@ -106,6 +118,25 @@ async def in_text(client, message, st):
     await prefs.set_(**{st["key"]: text})
     state.clear(message.from_user.id)
     await message.reply_text(ui.bq(ui.sc("✅ saved.")), reply_markup=ui.kb([ui.btn("⚙️ Settings", "st", raw=False)]))
+
+
+# ---------------------------------------------------------------- sticker
+@cb("sk")
+async def cb_sticker(client, cq, args):
+    state.set_(cq.from_user.id, "sticker")
+    await ui.edit(cq.message, ui.bq(ui.sc("🎴 send me the sticker that should follow every new post.")),
+                  ui.kb([ui.btn("⬅ Back", "st", raw=False, color=ui.RED)]))
+
+
+@inp("sticker")
+async def in_sticker(client, message, st):
+    if not message.sticker:
+        await message.reply_text(ui.bq(ui.sc("😕 send a sticker (not a photo or text).")))
+        return
+    await prefs.set_(sticker=message.sticker.file_id, sticker_on=True)
+    state.clear(message.from_user.id)
+    await message.reply_sticker(message.sticker.file_id)
+    await message.reply_text(ui.bq(ui.sc("✅ sticker saved and turned on.")), reply_markup=ui.kb([ui.btn("⚙️ Settings", "st", raw=False)]))
 
 
 # ---------------------------------------------------------------- force subscribe
@@ -128,7 +159,7 @@ async def cb_fs(client, cq, args):
 async def cb_fs_add(client, cq, args):
     state.set_(cq.from_user.id, "fsadd")
     await ui.edit(cq.message, ui.bq(ui.sc("➕ add me to that channel as admin, then send its id / @username or forward a post from it.")),
-                  ui.kb([ui.btn("✖️ Cancel", "fs", raw=False, color=ui.RED)]))
+                  ui.kb([ui.btn("⬅ Back", "fs", raw=False, color=ui.RED)]))
 
 
 @inp("fsadd")

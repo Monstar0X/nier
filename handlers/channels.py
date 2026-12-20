@@ -128,7 +128,7 @@ async def cb_add(client, cq, args):
         "➕ add channel\n\n1. add me to the channel as admin (post + edit messages)\n"
         "   - i usually add it by myself at that moment.\n"
         "2. if it isn't in the list, send me its id, @username or forward a post from it.")),
-        ui.kb([ui.btn("✖️ Cancel", "chm", raw=False, color=ui.RED)]))
+        ui.kb([ui.btn("⬅ Back", "chm", raw=False, color=ui.RED)]))
 
 
 @inp("addchan")
@@ -210,7 +210,8 @@ async def channel_screen(cid: int):
         ui.sc("main thumbnail: ") + _src(ch, "main_thumb", "banner") + "\n" +
         ui.sc("caption: ") + ("custom ✅" if ch["caption"] else "default") + "\n" +
         ui.sc("genres: ") + esc(g) + "\n" +
-        ui.sc("auto post: ") + ui.onoff(ch["auto"]) + ui.sc("  main post: ") + ui.onoff(ch["main_post"]))
+        ui.sc("auto post: ") + ui.onoff(ch["auto"]) + ui.sc("  main post: ") + ui.onoff(ch["main_post"]) + "\n" +
+        ui.sc("same thumb for both posts: ") + ui.onoff(ch["same_thumb"]))
     c = ch["id"]
     markup = ui.kb(
         [ui.btn("🖼 Thumbnail", f"th:{c}:p", raw=False, color=ui.BLUE), ui.btn("📝 Caption", f"cp:{c}:p", raw=False, color=ui.BLUE)],
@@ -220,6 +221,7 @@ async def channel_screen(cid: int):
         [ui.btn("🔗 Link", f"fe:{c}:link", raw=False), ui.btn("🔤 Aliases", f"fe:{c}:aliases", raw=False)],
         [ui.btn("⚡ Auto: " + ui.onoff(ch["auto"]), f"tg:{c}:auto", raw=False),
          ui.btn("📰 Main: " + ui.onoff(ch["main_post"]), f"tg:{c}:main", raw=False)],
+        [ui.btn("🔁 Same Thumb: " + ui.onoff(ch["same_thumb"]), f"tg:{c}:same", raw=False)],
         [ui.btn("🔄 Refresh Info", f"rf:{c}", raw=False), ui.btn("🗑 Remove", f"chrq:{c}", raw=False, color=ui.RED)],
         [ui.btn("⬅ Back", "chl:0", raw=False)],
     )
@@ -237,7 +239,7 @@ async def cb_channel(client, cq, args):
 async def cb_toggle(client, cq, args):
     cid, which = int(args[0]), args[1]
     ch = await prefs.get_channel(cid)
-    key = "auto" if which == "auto" else "main_post"
+    key = {"auto": "auto", "main": "main_post", "same": "same_thumb"}[which]
     await prefs.update_channel(cid, **{key: not ch[key]})
     text, markup = await channel_screen(cid)
     await ui.edit(cq.message, text, markup)
@@ -296,7 +298,7 @@ async def cb_thumb(client, cq, args):
 async def cb_thumb_set(client, cq, args):
     state.set_(cq.from_user.id, "thumb", scope=args[0], kind=args[1])
     await ui.edit(cq.message, ui.bq(ui.sc("📤 send me the new thumbnail as a photo (not as a file), or a direct image link.")),
-                  ui.kb([ui.btn("✖️ Cancel", f"th:{args[0]}:{args[1]}", raw=False, color=ui.RED)]))
+                  ui.kb([ui.btn("⬅ Back", f"th:{args[0]}:{args[1]}", raw=False, color=ui.RED)]))
 
 
 @inp("thumb")
@@ -366,7 +368,7 @@ async def cb_caption_set(client, cq, args):
     state.set_(cq.from_user.id, "caption", scope=args[0], kind=args[1])
     await ui.edit(cq.message, ui.bq(ui.sc("✏️ send the new caption. bold / italic / links / quotes keep their formatting.\n\nplaceholders:\n") +
                                     f"<code>{html.escape(PLACEHOLDER_HELP)}</code>"),
-                  ui.kb([ui.btn("✖️ Cancel", f"cp:{args[0]}:{args[1]}", raw=False, color=ui.RED)]))
+                  ui.kb([ui.btn("⬅ Back", f"cp:{args[0]}:{args[1]}", raw=False, color=ui.RED)]))
 
 
 async def _preview_caption(scope: str, kind: str, template: str) -> str:
@@ -438,7 +440,7 @@ async def cb_field(client, cq, args):
 async def cb_field_set(client, cq, args):
     state.set_(cq.from_user.id, "field", cid=int(args[0]), field=args[1])
     await ui.edit(cq.message, ui.bq(ui.sc("✏️ send the new value.")),
-                  ui.kb([ui.btn("✖️ Cancel", f"fe:{args[0]}:{args[1]}", raw=False, color=ui.RED)]))
+                  ui.kb([ui.btn("⬅ Back", f"fe:{args[0]}:{args[1]}", raw=False, color=ui.RED)]))
 
 
 @inp("field")

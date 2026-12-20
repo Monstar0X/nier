@@ -13,7 +13,7 @@ import config
 import prefs
 import state
 import ui
-from helpers import ctx, decode_payload, esc, flood_secs
+from helpers import ctx, decode_batch, decode_payload, esc, flood_secs
 from store import db
 from .router import cb
 
@@ -133,7 +133,14 @@ async def _fsub_link(client, ch: dict, s: dict) -> str:
 # ----------------------------------------------------------------------------------- delivery
 async def deliver(client, message, payload: str) -> None:
     uid, chat = message.from_user.id, message.chat.id
-    ids = decode_payload(payload)
+    batch = decode_batch(payload)
+    if batch:                                   # a season batch: every episode of one quality, in order
+        chat_id, season, quality = batch
+        eps = [e for e in await db.all("episodes") if e["chat"] == chat_id and e["season"] == season
+               and not e.get("batch") and quality in e["files"]]
+        ids = [e["files"][quality]["mid"] for e in sorted(eps, key=lambda e: e["episode"])]
+    else:
+        ids = decode_payload(payload)
     if not ids:
         await message.reply_text(ui.bq(ui.sc("❌ this link is not valid.")))
         return
