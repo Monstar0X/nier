@@ -1,4 +1,4 @@
-"""Database-channel uploads -> grouped per episode -> posts in the anime channel + the main channel."""
+"""Database-channel uploads -> grouped per episode (or per season in batch mode) -> posts in the anime channel + main channel."""
 from __future__ import annotations
 
 import asyncio
@@ -15,12 +15,15 @@ import config
 import parser as fp
 import prefs
 import ui
-from helpers import deep_link, esc, flood_secs, human_size
+from helpers import batch_link, deep_link, esc, flood_secs, human_size
 from store import db
 
 log = logging.getLogger("pipeline")
 _LOCKS: dict[str, asyncio.Lock] = {}
 _TIMERS: dict[str, asyncio.Task] = {}
+_SEQ_TIMER: asyncio.Task | None = None
+_SEQ_LOCK = asyncio.Lock()
+_STICKER_WARNED = False
 CAPTION_MAX = 1024
 
 
@@ -60,7 +63,7 @@ async def on_db_file(client, message) -> None:
                                              "audio": parsed.audio, "size": size, "name": name})
         chans = await prefs.all_channels()
         markup, _, _ = ui.channel_picker(chans, 0, f"um:{message.id}", f"ump:{message.id}", f"umx:{message.id}",
-                                          back_label="🚫 Ignore")
+                                         back_label="🚫 Ignore")
         await notify(client, ui.bq(ui.sc("❓ no channel matches this upload:\n") + f"<code>{esc(name)}</code>\n" +
                                    ui.sc("title: ") + f"<b>{esc(parsed.title)}</b>\n\n" +
                                    ui.sc("pick its channel (i'll remember this name) or ignore it.")), markup)
@@ -87,31 +90,52 @@ def ep_key(chat_id: int, season: int, episode: int) -> str:
     return f"{chat_id}:{season}:{episode}"
 
 
+def batch_key(chat_id: int, season: int) -> str:
+    return f"{chat_id}:{season}:B"
+
+
 async def register_file(client, ch: dict, season: int, episode: int, quality: str, audio: str,
                         mid: int, size: int, name: str) -> None:
-    key = ep_key(ch["id"], season, episode)
-    async with _lock(key):
-        doc = await db.get("episodes", key) or {"key": key, "chat": ch["id"], "season": season, "episode": episode,
-                                               "files": {}, "audio": "", "post": None, "main": None, "retries": 0}
+    s = await prefs.get()
+    ekey = ep_key(ch["id"], season, episode)
+    async with _lock(ekey):
+        doc = await db.get("episodes", ekey) or {"key": ekey, "chat": ch["id"], "season": season, "episode": episode,
+                                                "files": {}, "audio": "", "post": None, "main": None, "retries": 0}
         doc["files"][quality] = {"mid": mid, "size": size, "name": name}
         doc["audio"] = fp.merge_audio(doc.get("audio"), audio)
-        doc["dirty"] = True
         doc["ts"] = int(time.time())
-        await db.put("episodes", key, doc)
+        if not s["batch"]:
+            doc["dirty"] = True
+        await db.put("episodes", ekey, doc)
+    key = ekey
+    if s["batch"]:                                   # the season's single post is what gets (re)published
+        key = batch_key(ch["id"], season)
+        async with _lock(key):
+            b = await db.get("episodes", key) or {"key": key, "chat": ch["id"], "season": season, "episode": 0, "batch": True,
+                                                 "post": None, "main": None, "retries": 0}
+            b["dirty"], b["ts"] = True, int(time.time())
+            await db.put("episodes", key, b)
     log.info("file registered: %s S%02dE%02d %s", ch["title"], season, episode, quality)
     await schedule(client, key)
 
 
 async def schedule(client, key: str, delay: int | None = None) -> None:
+    global _SEQ_TIMER
     s = await prefs.get()
     doc = await db.get("episodes", key)
     ch = await prefs.get_channel(doc["chat"]) if doc else None
     if not doc or not ch or not s["auto_post"] or not ch["auto"]:
         return
+    wait = s["delay"] if delay is None else delay
+    if s["sequence"]:
+        # one quiet-period timer for everything: when uploads pause, all pending posts go out in order
+        if _SEQ_TIMER and not _SEQ_TIMER.done():
+            _SEQ_TIMER.cancel()
+        _SEQ_TIMER = asyncio.create_task(_seq_timer(client, wait))
+        return
     old = _TIMERS.pop(key, None)
     if old:
         old.cancel()
-    wait = s["delay"] if delay is None else delay
     _TIMERS[key] = asyncio.create_task(_timer(client, key, wait))
 
 
@@ -126,8 +150,34 @@ async def _timer(client, key: str, wait: int) -> None:
         log.exception("publish failed for %s", key)
 
 
+async def _seq_timer(client, wait: int) -> None:
+    try:
+        await asyncio.sleep(wait)
+    except asyncio.CancelledError:
+        return
+    asyncio.create_task(_run_sequence(client))      # detached: a later upload must not cancel a running publish
+
+
+async def _run_sequence(client) -> None:
+    async with _SEQ_LOCK:
+        try:
+            await publish_all(client)
+        except Exception:
+            log.exception("sequence publish failed")
+
+
+async def publish_all(client) -> None:
+    """every pending post, in order: channel -> season -> episode (a season's batch post comes before its episodes)"""
+    chans = {c["id"]: c for c in await prefs.all_channels()}
+    docs = [d for d in await db.all("episodes") if d.get("dirty") and d["chat"] in chans and chans[d["chat"]]["auto"]]
+    docs.sort(key=lambda d: (d["chat"], d["season"], d.get("episode", 0)))
+    for d in docs:
+        await publish_episode(client, d["key"])
+        await asyncio.sleep(0.5)
+
+
 async def resume(client) -> None:
-    """after a restart: episodes that still have unpublished changes"""
+    """after a restart: posts that still have unpublished changes"""
     for doc in await db.all("episodes"):
         if doc.get("dirty"):
             await schedule(client, doc["key"], delay=5)
@@ -170,21 +220,51 @@ def genres_text(ch: dict) -> str:
     return ", ".join(g[:4])
 
 
-def build_ctx(ch: dict, doc: dict, s: dict) -> dict:
-    return {"title": display_title(ch), "season": captions.two(doc["season"]), "episode": captions.two(doc["episode"]),
-            "audio": fp.audio_label(doc.get("audio")), "genres": genres_text(ch),
+def build_ctx(ch: dict, doc: dict, s: dict, view: dict) -> dict:
+    return {"title": display_title(ch), "season": captions.two(doc["season"]), "episode": view["episode"],
+            "audio": fp.audio_label(view["audio"]), "genres": genres_text(ch),
             "community": captions.community_html(s["community"], s["community_link"]),
             "channel": ch["title"], "quality": ""}
 
 
-def build_markup(doc: dict, s: dict):
-    btns = []
-    for q in sorted(doc["files"], key=fp.quality_sort_key):
-        f = doc["files"][q]
-        label = fp.quality_label(q)
-        if s["show_size"] and f.get("size"):
-            label += f" • {human_size(f['size'])}"
-        btns.append(ui.btn(label, url=deep_link(f["mid"]), color=s["btn_color"]))
+def _ep_text(numbers: list[int]) -> str:
+    lo, hi = min(numbers), max(numbers)
+    return captions.two(lo) if lo == hi else f"{captions.two(lo)}-{captions.two(hi)}"
+
+
+async def make_view(doc: dict, s: dict) -> dict:
+    """what the post shows: episode text, audio and the (label, url) download buttons"""
+    if not doc.get("batch"):
+        files = doc["files"]
+        buttons = []
+        for q in sorted(files, key=fp.quality_sort_key):
+            label = fp.quality_label(q)
+            if s["show_size"] and files[q].get("size"):
+                label += f" • {human_size(files[q]['size'])}"
+            buttons.append((label, deep_link(files[q]["mid"])))
+        return {"episode": captions.two(doc["episode"]), "audio": doc.get("audio"), "buttons": buttons,
+                "qualities": sorted(files, key=fp.quality_sort_key)}
+    eps = [e for e in await db.all("episodes")
+           if e["chat"] == doc["chat"] and e["season"] == doc["season"] and not e.get("batch")]
+    audio, quals = None, {}
+    for e in eps:
+        audio = fp.merge_audio(audio, e.get("audio"))
+        for q, f in e["files"].items():
+            n, total = quals.get(q, (0, 0))
+            quals[q] = (n + 1, total + (f.get("size") or 0))
+    buttons = []
+    for q in sorted(quals, key=fp.quality_sort_key):
+        n, total = quals[q]
+        label = f"{fp.quality_label(q)} • {n} Eps"
+        if s["show_size"] and total:
+            label += f" • {human_size(total)}"
+        buttons.append((label, batch_link(doc["chat"], doc["season"], q)))
+    return {"episode": _ep_text([e["episode"] for e in eps]) if eps else "01", "audio": audio, "buttons": buttons,
+            "qualities": sorted(quals, key=fp.quality_sort_key)}
+
+
+def build_markup(buttons: list[tuple[str, str]], s: dict):
+    btns = [ui.btn(label, url=url, color=s["btn_color"]) for label, url in buttons]
     per = max(1, min(4, int(s["per_row"])))
     return ui.kb(*[btns[i:i + per] for i in range(0, len(btns), per)])
 
@@ -206,31 +286,55 @@ async def channel_link(client, ch: dict) -> str:
         return ""
 
 
-async def resolve_photo(ref, fallbacks: list):
-    """first usable image from [ref, *fallbacks] -> file_id str / BytesIO / None.  refs are file_ids or http urls"""
-    for r in [ref, *fallbacks]:
-        if not r:
-            continue
-        if not str(r).startswith("http"):
-            return r
-        data = await anilist.fetch_image(r)
+async def _bytes(ref: str):
+    return await anilist.fetch_image(ref) if str(ref).startswith("http") else ref
+
+
+async def pick_thumb(ch: dict, s: dict, meta: dict, kind: str):
+    """-> file_id (str) | image bytes | None.   kind: "post" (anime channel) or "main".
+    order: the channel's own image -> AniList image (16:9 / banner / poster, see Settings) -> global default -> env default"""
+    if kind == "main" and (s["same_thumb"] or ch.get("same_thumb")):
+        kind = "post"
+    custom = ch["thumb"] if kind == "post" else ch["main_thumb"]
+    if custom:
+        return await _bytes(custom)
+    style = s.get("thumb_style", "wide")
+    if style == "wide":
+        data = await anilist.wide_image(meta)
         if data:
-            bio = io.BytesIO(data)
-            bio.name = "thumb.jpg"
-            return bio
+            return data
+    if style in ("wide", "banner") and meta.get("banner"):
+        data = await anilist.fetch_image(meta["banner"])
+        if data:
+            return data
+    ref = meta.get("cover") if (kind == "post" or style == "poster") else (meta.get("banner") or meta.get("cover"))
+    if ref:
+        data = await anilist.fetch_image(ref)
+        if data:
+            return data
+    for ref in ((s["thumb"] if kind == "post" else (s["main_thumb"] or s["thumb"])),
+                config.DEFAULT_THUMB if kind == "post" else config.DEFAULT_MAIN_THUMB):
+        if ref:
+            return await _bytes(ref)
     return None
+
+
+def as_photo(photo):
+    if isinstance(photo, (bytes, bytearray)):
+        bio = io.BytesIO(photo)
+        bio.name = "thumb.jpg"
+        return bio
+    return photo
 
 
 async def send_post(client, chat_id: int, photo, caption: str, markup) -> dict:
     """-> {"mid": message that carries the buttons, "kind": "photo"|"text"}"""
     async def go():
         if photo is not None and len(caption) <= CAPTION_MAX:
-            m = await client.send_photo(chat_id, photo, caption=caption, reply_markup=markup, parse_mode=enums.ParseMode.HTML)
+            m = await client.send_photo(chat_id, as_photo(photo), caption=caption, reply_markup=markup, parse_mode=enums.ParseMode.HTML)
             return {"mid": m.id, "kind": "photo"}
         if photo is not None:                       # caption too long: photo first, text + buttons after it
-            if hasattr(photo, "seek"):
-                photo.seek(0)
-            await client.send_photo(chat_id, photo)
+            await client.send_photo(chat_id, as_photo(photo))
         m = await client.send_message(chat_id, caption, reply_markup=markup, parse_mode=enums.ParseMode.HTML)
         return {"mid": m.id, "kind": "text"}
 
@@ -259,6 +363,21 @@ async def edit_post(client, chat_id: int, post: dict, caption: str, markup) -> b
         return False
 
 
+async def send_sticker(client, chat_id: int, s: dict, where: str) -> None:
+    """the sticker that follows a freshly created post (where = "channel" or "main")"""
+    global _STICKER_WARNED
+    if not s["sticker_on"] or not s["sticker"] or s["sticker_where"] not in ("both", where):
+        return
+    try:
+        await client.send_sticker(chat_id, s["sticker"])
+    except Exception as e:
+        log.warning("sticker failed: %s", e)
+        if not _STICKER_WARNED:
+            _STICKER_WARNED = True
+            await notify(client, ui.bq(ui.sc("⚠️ i couldn't send the post sticker: ") + esc(str(e)[:120]) + "\n" +
+                                       ui.sc("send me a new one in Settings → Set Sticker (or turn it off).")))
+
+
 async def record_post(chat_id: int, mid: int, kind: str, preview: str, source: str = "auto") -> None:
     await db.put("posts", f"{chat_id}:{mid}", {"chat": chat_id, "mid": mid, "kind": kind, "source": source,
                                                "preview": preview[:60], "ts": int(time.time())})
@@ -266,6 +385,7 @@ async def record_post(chat_id: int, mid: int, kind: str, preview: str, source: s
 
 # ------------------------------------------------------------------ publish
 async def publish_episode(client, key: str) -> None:
+    """publishes one pending post - an episode, or a season batch (doc["batch"])"""
     async with _lock(key):
         doc = await db.get("episodes", key)
         if not doc or not doc.get("dirty"):
@@ -274,32 +394,41 @@ async def publish_episode(client, key: str) -> None:
         if not ch:
             return
         s = await prefs.get()
+        tag = f"S{doc['season']:02d}" + (" batch" if doc.get("batch") else f"E{doc['episode']:02d}")
         try:
             ch = await refresh_info(client, ch)
             ch = await ensure_meta(ch)
-            cx = build_ctx(ch, doc, s)
             meta = ch.get("meta") or {}
+            view = await make_view(doc, s)
+            cx = build_ctx(ch, doc, s, view)
             first_post = not doc.get("post")
+            photo, photo_ready = None, False
 
             # ---- the post in the anime's own channel
             text = captions.render(ch["caption"] or s["caption"] or captions.DEFAULT_POST, cx)
-            markup = build_markup(doc, s)
+            markup = build_markup(view["buttons"], s)
             if doc.get("post"):
                 if not await edit_post(client, ch["id"], doc["post"], text, markup):
                     doc["post"] = None
             if not doc.get("post"):
-                photo = await resolve_photo(ch["thumb"], [meta.get("cover"), s["thumb"], config.DEFAULT_THUMB])
+                photo, photo_ready = await pick_thumb(ch, s, meta, "post"), True
                 doc["post"] = await send_post(client, ch["id"], photo, text, markup)
-                await record_post(ch["id"], doc["post"]["mid"], doc["post"]["kind"], f"{cx['title']} S{cx['season']}E{cx['episode']}")
+                await record_post(ch["id"], doc["post"]["mid"], doc["post"]["kind"], f"{cx['title']} S{cx['season']} E{cx['episode']}")
+                await send_sticker(client, ch["id"], s, "channel")
 
-            # ---- the post in the main channel (once per episode)
-            if config.MAIN_CHANNEL and s["main_post"] and ch["main_post"] and not doc.get("main"):
-                link = await channel_link(client, ch)
+            # ---- the post in the main channel (once; a batch post only refreshes its episode range)
+            if config.MAIN_CHANNEL and s["main_post"] and ch["main_post"]:
                 mtext = captions.render(ch["main_caption"] or s["main_caption"] or captions.DEFAULT_MAIN, cx)
+                link = await channel_link(client, ch)
                 mmarkup = ui.kb([ui.btn(s["main_btn"], url=link, color=s["btn_color"])]) if link else None
-                photo = await resolve_photo(ch["main_thumb"], [meta.get("banner"), meta.get("cover"),
-                                                               s["main_thumb"], config.DEFAULT_MAIN_THUMB])
-                doc["main"] = await send_post(client, config.MAIN_CHANNEL, photo, mtext, mmarkup)
+                if doc.get("main") and doc.get("batch"):
+                    if not await edit_post(client, config.MAIN_CHANNEL, doc["main"], mtext, mmarkup):
+                        doc["main"] = None
+                if not doc.get("main"):
+                    same = s["same_thumb"] or ch.get("same_thumb")
+                    mphoto = photo if (same and photo_ready) else await pick_thumb(ch, s, meta, "main")
+                    doc["main"] = await send_post(client, config.MAIN_CHANNEL, mphoto, mtext, mmarkup)
+                    await send_sticker(client, config.MAIN_CHANNEL, s, "main")
 
             doc["dirty"], doc["retries"] = False, 0
             await db.put("episodes", key, doc)
@@ -309,12 +438,13 @@ async def publish_episode(client, key: str) -> None:
             await db.put("episodes", key, doc)
             if doc["retries"] < 3:
                 await schedule(client, key, delay=120)
-            await notify(client, ui.bq(ui.sc("❌ couldn't post ") + f"<b>{esc(ch['title'])}</b> S{doc['season']:02d}E{doc['episode']:02d}\n"
+            await notify(client, ui.bq(ui.sc("❌ couldn't post ") + f"<b>{esc(ch['title'])}</b> {tag}\n"
                                        f"<code>{esc(str(e)[:200])}</code>\n" +
                                        ui.sc("check that i'm an admin there with post + edit rights. ")
                                        + (ui.sc("retrying in 2 minutes.") if doc["retries"] < 3 else ui.sc("gave up after 3 tries."))))
             return
         if first_post:
-            await notify(client, ui.bq(ui.sc("✅ posted ") + f"<b>{esc(cx['title'])}</b> S{cx['season']}E{cx['episode']}\n" +
-                                       ui.sc("qualities: ") + ", ".join(fp.quality_label(q) for q in sorted(doc["files"], key=fp.quality_sort_key))),
+            await notify(client, ui.bq(ui.sc("✅ posted ") + f"<b>{esc(cx['title'])}</b> S{cx['season']}" +
+                                       (f" E{cx['episode']}" if not doc.get("batch") else f" · episodes {cx['episode']}") + "\n" +
+                                       ui.sc("qualities: ") + ", ".join(fp.quality_label(q) for q in view["qualities"])),
                          always=False)

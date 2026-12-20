@@ -3,6 +3,7 @@ kurigram==2.2.26
 TgCrypto==1.2.5
 aiohttp==3.14.5
 python-dotenv==1.2.4
+pillow==13.0.0          # 16:9 artwork
 
 # only needed when DB_URI (MongoDB) is set
 motor>=3.6,<4

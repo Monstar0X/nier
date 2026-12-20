@@ -51,6 +51,25 @@ def decode_payload(payload: str, db_channel: int | None = None) -> list[int]:
     return []
 
 
+def encode_batch(chat_id: int, season: int, quality: str) -> str:
+    return _b64e(f"bat-{abs(chat_id)}-{season}-{quality}")
+
+
+def decode_batch(payload: str):
+    """-> (channel_id, season, quality) or None"""
+    try:
+        p = _b64d(payload).split("-")
+        if len(p) == 4 and p[0] == "bat":
+            return -int(p[1]), int(p[2]), p[3]
+    except Exception:
+        pass
+    return None
+
+
+def batch_link(chat_id: int, season: int, quality: str) -> str:
+    return f"https://t.me/{ctx.bot_username}?start={encode_batch(chat_id, season, quality)}"
+
+
 def deep_link(msg_id: int) -> str:
     return f"https://t.me/{ctx.bot_username}?start={encode_payload(msg_id)}"
 

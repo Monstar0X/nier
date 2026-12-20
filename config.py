@@ -50,6 +50,7 @@ PICS = os.environ.get("PICS", "").split()    # start-menu pictures (urls); empty
 DEFAULT_THUMB = os.environ.get("DEFAULT_THUMB", "")            # fallback thumbnail for channel posts
 DEFAULT_MAIN_THUMB = os.environ.get("DEFAULT_MAIN_THUMB", "")  # fallback thumbnail for main posts
 POST_DELAY = _int("POST_DELAY", 45)          # seconds to wait for the other qualities before posting
+STICKER = os.environ.get("STICKER", "CAACAgUAAxkBAAExNEhrJ1t1UGg12GuG_aFr3vrrIWd8vQACSx0AAoyeSFTjKTb0jwUTuD0E")  # sent after each post
 FILE_CAPTION = os.environ.get("FILE_CAPTION", "<b><blockquote>{filename}</blockquote></b>")
 PORT = _int("PORT", 0)                       # >0 starts a tiny health server (Heroku/Koyeb/Render)
 LOG_LEVEL = os.environ.get("LOG_LEVEL", "INFO")
