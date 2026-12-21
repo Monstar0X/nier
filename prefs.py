@@ -11,7 +11,6 @@ DEFAULTS: dict = {
     "main_post": True,          # also post to the main channel
     "delay": config.POST_DELAY,  # seconds to wait for the other qualities
     "sequence": True,           # publish in order: S01 1,2,3 … S02 1,2,3 … (waits until uploads pause)
-    "batch": False,             # ON: one post per season with "01-12" + batch buttons; OFF: one post per episode
     "same_thumb": False,        # main-channel post uses the same thumbnail as the channel post
     "thumb_style": "wide",      # wide (16:9) | banner | poster - which AniList image is used
     "sticker_on": True,
@@ -55,7 +54,8 @@ def new_channel(chat_id: int, title: str, username: str = "") -> dict:
         "id": chat_id, "title": title, "username": username or "", "link": "", "invite": "",
         "thumb": "", "main_thumb": "", "caption": "", "main_caption": "",
         "title_override": "", "genres_override": [], "aliases": [],
-        "auto": True, "main_post": True, "same_thumb": False, "meta": {}, "meta_ts": 0, "added": int(time.time()),
+        "auto": True, "main_post": True, "same_thumb": False, "batch": False,
+            "meta": {}, "meta_ts": 0, "added": int(time.time()),
     }
 
 

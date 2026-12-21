@@ -104,11 +104,11 @@ async def register_file(client, ch: dict, season: int, episode: int, quality: st
         doc["files"][quality] = {"mid": mid, "size": size, "name": name}
         doc["audio"] = fp.merge_audio(doc.get("audio"), audio)
         doc["ts"] = int(time.time())
-        if not s["batch"]:
+        if not ch["batch"]:
             doc["dirty"] = True
         await db.put("episodes", ekey, doc)
     key = ekey
-    if s["batch"]:                                   # the season's single post is what gets (re)published
+    if ch["batch"]:                                  # the season's single post is what gets (re)published
         key = batch_key(ch["id"], season)
         async with _lock(key):
             b = await db.get("episodes", key) or {"key": key, "chat": ch["id"], "season": season, "episode": 0, "batch": True,

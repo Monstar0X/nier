@@ -25,10 +25,10 @@ Built on Kurigram like your three bots: menu style and deep links from *Galaxy R
   button); the main-channel post is made once per episode.
 * Genres and artwork come from AniList (cached). Everything can be overridden per channel.
 
-### Posting options (Settings)
+### Posting options (Settings, except Batch which is per channel)
 * **Sequence** (default ON): posts are published in order — S01 1,2,3… then S02 1,2,3… — once uploads pause for `Delay` seconds,
   no matter in which order the files were uploaded. OFF = each episode posts on its own timer.
-* **Batch** (default OFF): ON = one post per season (`Episodes: 01-12`) whose buttons (`480p • 12 Eps`, `720p • 12 Eps`…) send
+* **Batch** (per channel: open the channel → `📚 Batch`, default OFF): ON = one post per season (`Episodes: 01-12`) whose buttons (`480p • 12 Eps`, `720p • 12 Eps`…) send
   *all* episodes of that quality in order. The post and its main-channel twin update their range when more episodes arrive.
   OFF = one post per episode.
 * **AniList Art**: `16:9` (default) = the trailer frame if AniList has a YouTube trailer, otherwise the cover composed into a
