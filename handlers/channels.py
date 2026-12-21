@@ -211,7 +211,9 @@ async def channel_screen(cid: int):
         ui.sc("caption: ") + ("custom ✅" if ch["caption"] else "default") + "\n" +
         ui.sc("genres: ") + esc(g) + "\n" +
         ui.sc("auto post: ") + ui.onoff(ch["auto"]) + ui.sc("  main post: ") + ui.onoff(ch["main_post"]) + "\n" +
-        ui.sc("same thumb for both posts: ") + ui.onoff(ch["same_thumb"]))
+        ui.sc("batch (one post per season): ") + ui.onoff(ch["batch"]) + "\n" +
+        ui.sc("same thumb for both posts: ") + ui.onoff(ch["same_thumb"]) + "\n" +
+        ui.sc("batch (one post per season): ") + ui.onoff(ch["batch"]))
     c = ch["id"]
     markup = ui.kb(
         [ui.btn("🖼 Thumbnail", f"th:{c}:p", raw=False, color=ui.BLUE), ui.btn("📝 Caption", f"cp:{c}:p", raw=False, color=ui.BLUE)],
@@ -221,7 +223,8 @@ async def channel_screen(cid: int):
         [ui.btn("🔗 Link", f"fe:{c}:link", raw=False), ui.btn("🔤 Aliases", f"fe:{c}:aliases", raw=False)],
         [ui.btn("⚡ Auto: " + ui.onoff(ch["auto"]), f"tg:{c}:auto", raw=False),
          ui.btn("📰 Main: " + ui.onoff(ch["main_post"]), f"tg:{c}:main", raw=False)],
-        [ui.btn("🔁 Same Thumb: " + ui.onoff(ch["same_thumb"]), f"tg:{c}:same", raw=False)],
+        [ui.btn("📚 Batch: " + ui.onoff(ch["batch"]), f"tg:{c}:batch", raw=False),
+         ui.btn("🔁 Same Thumb: " + ui.onoff(ch["same_thumb"]), f"tg:{c}:same", raw=False)],
         [ui.btn("🔄 Refresh Info", f"rf:{c}", raw=False), ui.btn("🗑 Remove", f"chrq:{c}", raw=False, color=ui.RED)],
         [ui.btn("⬅ Back", "chl:0", raw=False)],
     )
@@ -239,7 +242,7 @@ async def cb_channel(client, cq, args):
 async def cb_toggle(client, cq, args):
     cid, which = int(args[0]), args[1]
     ch = await prefs.get_channel(cid)
-    key = {"auto": "auto", "main": "main_post", "same": "same_thumb"}[which]
+    key = {"auto": "auto", "main": "main_post", "same": "same_thumb", "batch": "batch"}[which]
     await prefs.update_channel(cid, **{key: not ch[key]})
     text, markup = await channel_screen(cid)
     await ui.edit(cq.message, text, markup)

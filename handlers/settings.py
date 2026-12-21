@@ -16,7 +16,7 @@ CYCLES = {
     "sticker_where": ["both", "channel", "main"],
     "del_timer": [300, 600, 1800, 3600],
 }
-BOOLS = {"auto_post", "main_post", "show_size", "protect", "auto_delete", "notify", "sequence", "batch", "same_thumb", "sticker_on"}
+BOOLS = {"auto_post", "main_post", "show_size", "protect", "auto_delete", "notify", "sequence", "same_thumb", "sticker_on"}
 TEXTS = {  # key -> (label, hint)
     "community": ("Community name", "shown in every caption as bold text, e.g. OFFICIAL_SWORDSMITH"),
     "community_link": ("Community link", "makes the community name a link. send 'none' to remove it."),
@@ -43,8 +43,8 @@ async def settings_screen():
         [ui.btn("⚡ Auto Post: " + ui.onoff(s["auto_post"]), "sg:auto_post", raw=False),
          ui.btn("📰 Main Post: " + ui.onoff(s["main_post"]), "sg:main_post", raw=False)],
         [ui.btn("🔢 Sequence: " + ui.onoff(s["sequence"]), "sg:sequence", raw=False),
-         ui.btn("📚 Batch: " + ui.onoff(s["batch"]), "sg:batch", raw=False)],
-        [ui.btn(f"⏱ Delay: {s['delay']}s", "sg:delay", raw=False), ui.btn(f"🔢 Buttons/Row: {s['per_row']}", "sg:per_row", raw=False)],
+         ui.btn(f"⏱ Delay: {s['delay']}s", "sg:delay", raw=False)],
+        [ ui.btn(f"🔢 Buttons/Row: {s['per_row']}", "sg:per_row", raw=False)],
         [ui.btn("📦 File Size: " + ui.onoff(s["show_size"]), "sg:show_size", raw=False),
          ui.btn("🎨 Button Color: " + _color(s["btn_color"]), "sg:btn_color", raw=False)],
         [ui.btn("🖼 AniList Art: " + STYLE_LABEL[s["thumb_style"]], "sg:thumb_style", raw=False),
